@@ -1,0 +1,98 @@
+name: "ComputeEcon GPU & LLM Cost Check"
+author: "ComputeEcon"
+description: "Post deterministic GPU VRAM, roofline speed & Self-Host vs. Serverless LLM API break-even cost reports on Pull Requests."
+branding:
+  icon: "cpu"
+  color: "green"
+
+inputs:
+  rapidapi_key:
+    description: "Your ComputeEcon RapidAPI key (free 100 calls/mo at https://rapidapi.com/TLILIMansour/api/computeecon-ai-gpu-llm-economics)"
+    required: false
+  api_key:
+    description: "Optional direct ComputeEcon Bearer API key (alternative to rapidapi_key)"
+    required: false
+  api_url:
+    description: "Optional custom ComputeEcon API base URL (defaults to RapidAPI gateway)"
+    required: false
+  config_file:
+    description: "Optional JSON config file path (e.g. computeecon.json) containing model_id & workload fields"
+    required: false
+  model_id:
+    description: "Target model ID (e.g. llama-3.3-70b, deepseek-v3, qwen3-235b-a22b, llama-4-scout, gpt-oss-120b)"
+    required: false
+    default: "llama-3.3-70b"
+  quantization:
+    description: "Weight quantization (fp16, bf16, fp8, int8, q6_k, q4_k_m, int4_awq)"
+    required: false
+    default: "fp8"
+  kv_cache_dtype:
+    description: "KV-cache precision (fp16, fp8)"
+    required: false
+    default: "fp16"
+  prompt_tokens:
+    description: "Average prompt tokens per request"
+    required: false
+    default: "2000"
+  output_tokens:
+    description: "Average output tokens per request"
+    required: false
+    default: "500"
+  daily_requests:
+    description: "Expected daily request volume"
+    required: false
+    default: "25000"
+  peak_concurrency:
+    description: "Peak concurrent requests / batch size"
+    required: false
+    default: "8"
+  peak_to_avg_ratio:
+    description: "Diurnal peak-to-average traffic ratio"
+    required: false
+    default: "2.0"
+  target_min_tps_per_user:
+    description: "Minimum decode speed SLA (tokens/sec per user)"
+    required: false
+    default: "20"
+  mlops_overhead_monthly_usd:
+    description: "Optional monthly SRE/MLOps maintenance cost added to self-host TCO (USD)"
+    required: false
+    default: "0"
+  allow_multi_node:
+    description: "Allow multi-node (16-GPU) tensor-parallel sizing"
+    required: false
+    default: "false"
+  max_monthly_budget_usd:
+    description: "Optional monthly budget ceiling in USD (0 = disabled)"
+    required: false
+    default: "0"
+  fail_on_budget_exceeded:
+    description: "Fail the workflow check if optimal monthly cost exceeds max_monthly_budget_usd"
+    required: false
+    default: "false"
+  comment_on_pr:
+    description: "Post or update a sticky Markdown cost report comment on Pull Requests"
+    required: false
+    default: "true"
+  github_token:
+    description: "GitHub token used to post Pull Request comments (default: github.token)"
+    required: false
+    default: "${{ github.token }}"
+
+outputs:
+  winner:
+    description: "Winning deployment mode (self_host, serverless_api, tie, or unavailable)"
+  best_monthly_cost_usd:
+    description: "Lowest SLA-compliant monthly cost in USD"
+  best_deployment_label:
+    description: "Top-ranked GPU or serverless API deployment label"
+  breakeven_daily_requests:
+    description: "Exact daily request crossover where self-hosting beats serverless APIs"
+  vram_tp1_gb:
+    description: "Total single-GPU baseline VRAM footprint in GiB"
+  simulator_url:
+    description: "Shareable live ComputeEcon simulator URL for this workload"
+
+runs:
+  using: "node20"
+  main: "src/index.mjs"
