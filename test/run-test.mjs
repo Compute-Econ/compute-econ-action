@@ -45,8 +45,10 @@ try {
   process.env.INPUT_API_URL = `http://127.0.0.1:${port}`;
   process.env.INPUT_API_KEY = "sk_test_action";
   process.env.INPUT_MODEL_ID = "llama-4-scout";
-  process.env.INPUT_QUANTIZATION = "fp8";
+  process.env.INPUT_QUANTIZATION = "nvfp4";
   process.env.INPUT_DAILY_REQUESTS = "30000";
+  process.env.INPUT_AGENT_TURNS = "3";
+  process.env.INPUT_REASONING_TOKEN_MULTIPLIER = "2.0";
   process.env.INPUT_MLOPS_OVERHEAD_MONTHLY_USD = "1500";
   process.env.INPUT_MAX_MONTHLY_BUDGET_USD = "25000";
   process.env.INPUT_COMMENT_ON_PR = "false";
@@ -55,9 +57,12 @@ try {
   assert.equal(data.model_id, "llama-4-scout");
   assert.ok(report.includes("ComputeEcon AI Infrastructure Report"));
   assert.ok(report.includes("llama-4-scout"));
+  assert.ok(report.includes("Hybrid Architecture"));
+  assert.ok(!report.includes("NaN"));
+  assert.ok(report.includes("vllm serve"));
   assert.ok(report.includes("Budget Check Passed"));
   assert.ok(simulatorUrl.startsWith("https://computeecon.com/?model=llama-4-scout"));
-  console.log("GITHUB ACTION E2E TEST PASSED!");
+  console.log("GITHUB ACTION v1.1.0 (HYBRID + NVFP4 + DEPLOY COMPILER) E2E TEST PASSED!");
 } finally {
   server.close();
 }

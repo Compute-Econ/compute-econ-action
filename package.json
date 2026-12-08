@@ -1,6 +1,6 @@
 {
   "name": "compute-econ-action",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Official GitHub Action for deterministic LLM GPU VRAM & Self-Host vs. Serverless API PR cost checks.",
   "type": "module",
   "private": true,

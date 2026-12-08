@@ -70,6 +70,18 @@ export function buildPayloadFromEnv() {
       fileCfg.mlops_overhead_monthly_usd ?? getInput("mlops_overhead_monthly_usd", "0"),
       0
     ),
+    reasoning_token_multiplier: num(
+      fileCfg.reasoning_token_multiplier ?? getInput("reasoning_token_multiplier", "1.0"),
+      1.0
+    ),
+    agent_turns: Math.round(num(fileCfg.agent_turns ?? getInput("agent_turns", "1"), 1)),
+    agent_tool_tokens_per_turn: Math.round(
+      num(fileCfg.agent_tool_tokens_per_turn ?? getInput("agent_tool_tokens_per_turn", "0"), 0)
+    ),
+    enable_prefix_caching: bool(
+      fileCfg.enable_prefix_caching ?? getInput("enable_prefix_caching", "true"),
+      true
+    ),
     allow_multi_node: bool(fileCfg.allow_multi_node ?? getInput("allow_multi_node", "false"), false),
     top: 5,
   };
@@ -89,6 +101,15 @@ export function buildSimulatorUrl(payload) {
   });
   if (payload.mlops_overhead_monthly_usd > 0) {
     params.set("mlops", String(Math.round(payload.mlops_overhead_monthly_usd)));
+  }
+  if (payload.agent_turns > 1) {
+    params.set("turns", String(payload.agent_turns));
+  }
+  if (payload.reasoning_token_multiplier > 1.0) {
+    params.set("rmult", Number(payload.reasoning_token_multiplier).toFixed(1));
+  }
+  if (!payload.enable_prefix_caching) {
+    params.set("apc", "0");
   }
   if (payload.allow_multi_node) {
     params.set("multinode", "1");
@@ -127,18 +148,45 @@ export function formatMarkdownReport(payload, data, simulatorUrl, budgetUsd) {
     ? `${Math.round(be.breakeven_daily_requests).toLocaleString("en-US")} req/day (${Number(be.breakeven_monthly_tokens_m).toFixed(1)}M tok/mo)`
     : "Serverless API remains cheaper at this peak/avg ratio";
 
+  const hybrid = data.hybrid ?? null;
+  const hybridLine =
+    hybrid && hybrid.available
+      ? `- **Hybrid Architecture (Baseline GPU + API Overflow):** $${Math.round(hybrid.hybrid_monthly_cost_usd).toLocaleString("en-US")}/mo (${Math.round(hybrid.baseline_gpu_share_pct)}% GPU + ${Math.round(hybrid.api_overflow_share_pct)}% API${hybrid.beats_both_pure ? ` | saves ${Number(hybrid.savings_vs_best_pure_pct).toFixed(1)}% vs best pure option` : ""})`
+      : null;
+
+  const deployBlock = data.deploy_config?.vllm_command
+    ? [
+        ``,
+        `<details><summary>1-Click Production Launch Command (vLLM)</summary>`,
+        ``,
+        "```bash",
+        data.deploy_config.vllm_command,
+        "```",
+        `</details>`,
+      ].join("\n")
+    : "";
+
+  const agenticNotes = [
+    payload.agent_turns > 1 ? `${payload.agent_turns} agent turns` : null,
+    payload.reasoning_token_multiplier > 1.0 ? `${payload.reasoning_token_multiplier}x reasoning tokens` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
   return [
     COMMENT_MARKER,
-    `### ComputeEcon AI Infrastructure Report — \`${payload.model_id}\` (\`${payload.quantization.toUpperCase()}\`)`,
+    `### ComputeEcon AI Infrastructure Report: \`${payload.model_id}\` (\`${payload.quantization.toUpperCase()}\`)`,
     ``,
     `- **Verdict:** **${winnerBadge}**`,
+    ...(hybridLine ? [hybridLine] : []),
     `- **Break-Even Volume:** ${cross}`,
-    `- **Workload:** ${payload.daily_requests.toLocaleString("en-US")} req/day (${payload.prompt_tokens.toLocaleString("en-US")} in / ${payload.output_tokens.toLocaleString("en-US")} out, concurrency ${payload.peak_concurrency}, ${payload.peak_to_avg_ratio}x peak/avg${payload.mlops_overhead_monthly_usd > 0 ? `, +$${Math.round(payload.mlops_overhead_monthly_usd).toLocaleString("en-US")}/mo MLOps` : ""})`,
+    `- **Workload:** ${payload.daily_requests.toLocaleString("en-US")} req/day (${payload.prompt_tokens.toLocaleString("en-US")} in / ${payload.output_tokens.toLocaleString("en-US")} out, concurrency ${payload.peak_concurrency}, ${payload.peak_to_avg_ratio}x peak/avg${agenticNotes ? `, ${agenticNotes}` : ""}${payload.mlops_overhead_monthly_usd > 0 ? `, +$${Math.round(payload.mlops_overhead_monthly_usd).toLocaleString("en-US")}/mo MLOps` : ""})`,
     `- **VRAM Baseline (TP=1):** ${Number(vram.total_vram_gb).toFixed(1)} GiB (Weights ${Number(vram.weights_gb).toFixed(1)} GiB + KV Cache ${Number(vram.kv_cache_gb).toFixed(1)} GiB @ ${(Number(vram.kv_bytes_per_token) / 1024).toFixed(1)} KiB/tok)`,
     budgetLine,
     `| # | Mode | Deployment | Monthly Cost | $/1M Tokens | Speed | SLA |`,
     `|---:|---|---|---:|---:|---:|:---:|`,
     rows,
+    deployBlock,
     ``,
     `[Open Interactive Break-Even Chart](${simulatorUrl}) · Powered by [ComputeEcon](https://computeecon.com) ([Get API Key](${RAPIDAPI_SIGNUP}))`,
   ].join("\n");
@@ -231,6 +279,8 @@ export async function run() {
   setOutput("best_deployment_label", best ? best.label : "");
   setOutput("breakeven_daily_requests", data.breakeven?.breakeven_daily_requests ?? "");
   setOutput("vram_tp1_gb", data.vram_tp1?.total_vram_gb ?? "");
+  setOutput("hybrid_monthly_cost_usd", data.hybrid?.hybrid_monthly_cost_usd ?? "");
+  setOutput("hybrid_beats_both_pure", data.hybrid ? String(Boolean(data.hybrid.beats_both_pure)) : "false");
   setOutput("simulator_url", simulatorUrl);
 
   if (bool(getInput("comment_on_pr", "true"), true)) {

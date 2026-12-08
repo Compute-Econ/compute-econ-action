@@ -23,7 +23,7 @@ inputs:
     required: false
     default: "llama-3.3-70b"
   quantization:
-    description: "Weight quantization (fp16, bf16, fp8, int8, q6_k, q4_k_m, int4_awq)"
+    description: "Weight quantization (fp16, bf16, fp8, nvfp4, int8, q6_k, q4_k_m, int4_awq)"
     required: false
     default: "fp8"
   kv_cache_dtype:
@@ -58,6 +58,22 @@ inputs:
     description: "Optional monthly SRE/MLOps maintenance cost added to self-host TCO (USD)"
     required: false
     default: "0"
+  reasoning_token_multiplier:
+    description: "Hidden chain-of-thought output token multiplier (e.g. 3.0 for DeepSeek-R1 / Qwen3 thinking)"
+    required: false
+    default: "1.0"
+  agent_turns:
+    description: "Multi-turn agentic loop depth (1 = single turn; >1 models quadratic context growth)"
+    required: false
+    default: "1"
+  agent_tool_tokens_per_turn:
+    description: "Average tool-result tokens appended per agent turn"
+    required: false
+    default: "0"
+  enable_prefix_caching:
+    description: "Enable vLLM Automatic Prefix Caching (APC) prefill speedup"
+    required: false
+    default: "true"
   allow_multi_node:
     description: "Allow multi-node (16-GPU) tensor-parallel sizing"
     required: false
@@ -90,6 +106,10 @@ outputs:
     description: "Exact daily request crossover where self-hosting beats serverless APIs"
   vram_tp1_gb:
     description: "Total single-GPU baseline VRAM footprint in GiB"
+  hybrid_monthly_cost_usd:
+    description: "Optimal Hybrid Baseline GPU + Serverless API Spike Overflow monthly cost in USD"
+  hybrid_beats_both_pure:
+    description: "Whether the Hybrid split beats both pure self-host and pure serverless API (true/false)"
   simulator_url:
     description: "Shareable live ComputeEcon simulator URL for this workload"
 
