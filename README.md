@@ -5,6 +5,41 @@ Prevent surprise GPU bills before merging. This lightweight, zero-dependency Git
 - **Interactive Web Lab:** https://computeecon.com
 - **Get a Free API Key (100 calls/mo free):** https://rapidapi.com/TLILIMansour/api/computeecon-ai-gpu-llm-economics
 
+## Keyless PR Cost Diff Mode (`computeecon diff` / `infra_file`) — New in `v1.2.0`
+
+Point the Action at any `docker-compose.yml`, SkyPilot `sky.yaml`, or Terraform `.tf` GPU config file to post a sticky **Proposed vs. Recommended Hybrid Cost Diff** table directly on Pull Requests — **no API key required** (uses the free keyless ComputeEcon MCP endpoint at `https://api.computeecon.com/mcp`):
+
+```yaml
+name: AI GPU Cost Diff
+
+on:
+  pull_request:
+    paths:
+      - "docker-compose.yml"
+      - "sky.yaml"
+      - "**/*.tf"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  gpu-cost-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: diff
+        uses: Compute-Econ/compute-econ-action@v1
+        with:
+          infra_file: docker-compose.yml
+          daily_requests: 25000
+```
+
+In `infra_file` diff mode, the Action posts a single sticky PR comment comparing your proposed GPU cluster against ComputeEcon's recommended 24-hour Hybrid GPU + API overflow split with a prefilled `https://computeecon.com/?model=...` link, and exposes these step outputs:
+- `proposed_monthly_cost_usd` — estimated monthly USD spend for the proposed GPU config in `infra_file`
+- `savings_delta_monthly_usd` — monthly USD savings delta between the proposed config and the recommended hybrid/API option
+- `best_monthly_cost_usd`, `best_deployment_label`, `hybrid_monthly_cost_usd`, and `simulator_url`
+
 ## Quick Start (10 Lines of YAML)
 
 Add `.github/workflows/llm-cost-check.yml` to your repository and save your RapidAPI key as `COMPUTE_ECON_RAPIDAPI_KEY` in Repository Secrets:
