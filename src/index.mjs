@@ -7,6 +7,7 @@
  */
 
 import fs from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const RAPIDAPI_HOST = "computeecon-ai-gpu-llm-economics.p.rapidapi.com";
 const RAPIDAPI_SIGNUP = "https://rapidapi.com/TLILIMansour/api/computeecon-ai-gpu-llm-economics";
@@ -462,7 +463,7 @@ export async function run() {
   return { data, report, simulatorUrl };
 }
 
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, "/")}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run().catch((err) => {
     console.error(`::error::${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
