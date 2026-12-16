@@ -18,6 +18,9 @@ inputs:
   config_file:
     description: "Optional JSON config file path (e.g. computeecon.json) containing model_id & workload fields"
     required: false
+  infra_file:
+    description: "Optional GPU infra config file (docker-compose.yml, sky.yaml, or .tf) to run proposed vs. recommended hybrid cost diff (works keyless via api.computeecon.com/mcp)"
+    required: false
   model_id:
     description: "Target model ID (e.g. llama-3.3-70b, deepseek-v3, qwen3-235b-a22b, llama-4-scout, gpt-oss-120b)"
     required: false
@@ -112,6 +115,10 @@ outputs:
     description: "Whether the Hybrid split beats both pure self-host and pure serverless API (true/false)"
   simulator_url:
     description: "Shareable live ComputeEcon simulator URL for this workload"
+  proposed_monthly_cost_usd:
+    description: "Estimated monthly GPU cost of the proposed infra_file (USD)"
+  savings_delta_monthly_usd:
+    description: "Monthly savings delta between proposed infra_file and recommended hybrid/API option (USD)"
 
 runs:
   using: "node20"

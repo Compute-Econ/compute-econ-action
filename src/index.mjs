@@ -10,7 +10,91 @@ import fs from "node:fs";
 
 const RAPIDAPI_HOST = "computeecon-ai-gpu-llm-economics.p.rapidapi.com";
 const RAPIDAPI_SIGNUP = "https://rapidapi.com/TLILIMansour/api/computeecon-ai-gpu-llm-economics";
+const MCP_ENDPOINT = "https://api.computeecon.com/mcp";
 const COMMENT_MARKER = "<!-- computeecon-pr-report -->";
+
+const INFRA_MODEL_ALIASES = [
+  [/deepseek[-_ ]?v4\.?1[-_ ]?flash/i, "deepseek-v4.1-flash"],
+  [/deepseek[-_ ]?(v3|r1)/i, "deepseek-v3"],
+  [/llama[-_ ]?3\.?3[-_ ]?70b/i, "llama-3.3-70b"],
+  [/llama[-_ ]?3\.?1[-_ ]?405b/i, "llama-3.1-405b"],
+  [/llama[-_ ]?3\.?1[-_ ]?8b/i, "llama-3.1-8b"],
+  [/llama[-_ ]?4[-_ ]?scout/i, "llama-4-scout"],
+  [/llama[-_ ]?4[-_ ]?maverick/i, "llama-4-maverick"],
+  [/qwen3[-_ ]?235b/i, "qwen3-235b-a22b"],
+  [/mistral[-_ ]?large/i, "mistral-large-2"],
+  [/inkling[-_ ]?2[-_ ]?mini/i, "inkling-2-mini"],
+];
+
+const TF_INSTANCE_MAP = {
+  "p5.48xlarge": { gpuClass: "H100", gpuCount: 8 },
+  "p5e.48xlarge": { gpuClass: "H200", gpuCount: 8 },
+  "p4d.24xlarge": { gpuClass: "A100", gpuCount: 8 },
+  "a3-highgpu-8g": { gpuClass: "H100", gpuCount: 8 },
+  "g6e.48xlarge": { gpuClass: "L40S", gpuCount: 8 },
+};
+
+export function parseInfraFile(filePath) {
+  const text = fs.readFileSync(filePath, "utf8");
+  let gpuClass = "H100";
+  for (const cls of ["B300", "B200", "H200", "H100", "MI300X", "A100", "L40S", "RTX 5090", "RTX 4090"]) {
+    if (new RegExp(cls.replace(" ", "[-_ ]?"), "i").test(text)) {
+      gpuClass = cls;
+      break;
+    }
+  }
+  let gpuCount = 0;
+  const skyM = text.match(/accelerators\s*:\s*['"]?([A-Za-z0-9_-]+)\s*:\s*(\d+)/i);
+  if (skyM) gpuCount = Number.parseInt(skyM[2], 10);
+  if (!gpuCount) {
+    const instM = text.match(/(?:instance_type|machine_type)\s*=\s*"([^"]+)"/i);
+    if (instM && TF_INSTANCE_MAP[instM[1].toLowerCase()]) {
+      gpuClass = TF_INSTANCE_MAP[instM[1].toLowerCase()].gpuClass;
+      gpuCount = TF_INSTANCE_MAP[instM[1].toLowerCase()].gpuCount;
+    }
+  }
+  if (!gpuCount) {
+    const cntM = text.match(/^\s*count\s*:\s*(\d+)\b/m);
+    if (cntM) gpuCount = Number.parseInt(cntM[1], 10);
+  }
+  if (!gpuCount) {
+    const tpM = text.match(/(?:--tensor-parallel-size|-tp)[=\s]+(\d+)/i);
+    if (tpM) gpuCount = Number.parseInt(tpM[1], 10);
+  }
+  if (!gpuCount || gpuCount < 1) gpuCount = 1;
+
+  let modelId = null;
+  for (const [rx, id] of INFRA_MODEL_ALIASES) {
+    if (rx.test(text)) {
+      modelId = id;
+      break;
+    }
+  }
+  let quantization = null;
+  const qM = text.match(/--quantization[=\s]+([A-Za-z0-9_-]+)/i);
+  if (qM) {
+    const q = qM[1].toLowerCase();
+    if (q.includes("fp4")) quantization = "nvfp4";
+    else if (q.includes("fp8")) quantization = "fp8";
+    else if (q.includes("awq") || q.includes("gptq") || q.includes("marlin")) quantization = "int4_awq";
+  } else if (/--dtype[=\s]+(bfloat16|bf16|float16|fp16)/i.test(text)) {
+    quantization = "bf16";
+  }
+  return { filePath, gpuClass, gpuCount, modelId, quantization };
+}
+
+async function mcpToolCall(name, args) {
+  const res = await fetch(MCP_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "compute-econ-action/1.2" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const json = await res.json();
+  if (!res.ok || json.error) throw new Error(`ComputeEcon MCP error: ${JSON.stringify(json.error || res.status)}`);
+  const text = json.result.content[0].text;
+  const idx = text.lastIndexOf("\n\nVerdict:");
+  return JSON.parse(idx >= 0 ? text.slice(0, idx) : text);
+}
 
 function getInput(name, fallback = "") {
   const key = `INPUT_${name.replace(/ /g, "_").toUpperCase()}`;
@@ -238,6 +322,88 @@ export async function run() {
   const rapidKey = getInput("rapidapi_key") || (process.env.RAPIDAPI_KEY || "").trim();
   const directKey = getInput("api_key") || (process.env.COMPUTE_ECON_API_KEY || "").trim();
   const customUrl = getInput("api_url") || (process.env.COMPUTE_ECON_API_URL || "").trim();
+  const infraFile = getInput("infra_file");
+
+  if (infraFile) {
+    if (!fs.existsSync(infraFile)) {
+      throw new Error(`infra_file not found: ${infraFile}`);
+    }
+    const parsedInfra = parseInfraFile(infraFile);
+    const payload = buildPayloadFromEnv();
+    if (parsedInfra.modelId) payload.model_id = parsedInfra.modelId;
+    if (parsedInfra.quantization) payload.quantization = parsedInfra.quantization;
+
+    const [market, hybridRes, deployRes] = await Promise.all([
+      mcpToolCall("get_market_index", {}),
+      mcpToolCall("optimize_hybrid", {
+        model_id: payload.model_id,
+        prompt_tokens: payload.prompt_tokens,
+        output_tokens: payload.output_tokens,
+        daily_requests: payload.daily_requests,
+        peak_concurrency: payload.peak_concurrency,
+        quantization: payload.quantization,
+        peak_to_avg_ratio: payload.peak_to_avg_ratio,
+      }),
+      mcpToolCall("optimize_deployment", {
+        model_id: payload.model_id,
+        prompt_tokens: payload.prompt_tokens,
+        output_tokens: payload.output_tokens,
+        daily_requests: payload.daily_requests,
+        peak_concurrency: payload.peak_concurrency,
+        quantization: payload.quantization,
+        peak_to_avg_ratio: payload.peak_to_avg_ratio,
+        top_n: 3,
+      }),
+    ]);
+
+    const verifiedDate = String(deployRes.last_verified_utc || market.last_verified_utc || "").slice(0, 10);
+    const targetCls = parsedInfra.gpuClass.toLowerCase().replace(/\s+/g, "");
+    const gpuRow = (market.gpu_index || []).find((r) =>
+      String(r.gpu_class || "").toLowerCase().replace(/\s+/g, "").includes(targetCls)
+    );
+    const hourlyPerGpu = gpuRow ? Number(gpuRow.lowest_hourly_usd || 2.5) : 2.5;
+    const floorProvider = gpuRow ? gpuRow.lowest_provider : "Market Floor";
+    const proposedMonthly = Math.round(parsedInfra.gpuCount * hourlyPerGpu * 730);
+    const hyb = hybridRes.hybrid || {};
+    const recMonthly = hyb.available
+      ? Math.round(hyb.hybrid_monthly_cost_usd)
+      : Math.round((deployRes.ranked_options?.[0]?.monthly_cost_usd ?? proposedMonthly));
+    const recLabel = hyb.available
+      ? `${hyb.baseline_gpu_label} + Serverless API overflow`
+      : (deployRes.ranked_options?.[0]?.label ?? "Recommended option");
+    const deltaMonthly = proposedMonthly - recMonthly;
+    const deltaPct = proposedMonthly > 0 ? ((deltaMonthly / proposedMonthly) * 100).toFixed(1) : "0.0";
+    const simulatorUrl = `${buildSimulatorUrl(payload)}&utm_source=github-action`;
+
+    const sign = deltaMonthly >= 0 ? "-" : "+";
+    const diffReport = [
+      COMMENT_MARKER,
+      `### ComputeEcon AI GPU Cost Diff (\`${payload.model_id}\` · prices verified \`${verifiedDate}\`)`,
+      ``,
+      `| Config | Hardware / Strategy | Monthly Cost |`,
+      `| :--- | :--- | ---: |`,
+      `| **Proposed** (\`${infraFile}\`) | ${parsedInfra.gpuCount}x ${parsedInfra.gpuClass} (${floorProvider} floor $${hourlyPerGpu.toFixed(2)}/hr/GPU) | **$${proposedMonthly.toLocaleString("en-US")}/mo** |`,
+      `| **Recommended** | ${recLabel} | **$${recMonthly.toLocaleString("en-US")}/mo** |`,
+      `| **Savings Delta** | ${payload.daily_requests.toLocaleString("en-US")} req/day (${payload.quantization.toUpperCase()}) | **${sign}$${Math.abs(deltaMonthly).toLocaleString("en-US")}/mo (${sign}${Math.abs(Number(deltaPct))}%)** |`,
+      ``,
+      `[Open Interactive Cost Diff on ComputeEcon →](${simulatorUrl})`,
+    ].join("\n");
+
+    console.log(diffReport);
+    appendSummary(diffReport);
+    setOutput("winner", hyb.available ? "hybrid" : (deployRes.breakeven?.current_winner ?? "unavailable"));
+    setOutput("best_monthly_cost_usd", recMonthly);
+    setOutput("best_deployment_label", recLabel);
+    setOutput("proposed_monthly_cost_usd", proposedMonthly);
+    setOutput("savings_delta_monthly_usd", deltaMonthly);
+    setOutput("hybrid_monthly_cost_usd", hyb.available ? hyb.hybrid_monthly_cost_usd : "");
+    setOutput("simulator_url", simulatorUrl);
+
+    if (bool(getInput("comment_on_pr", "true"), true)) {
+      await upsertPrComment(diffReport, getInput("github_token"));
+    }
+    return { proposedMonthly, recMonthly, deltaMonthly, diffReport, simulatorUrl };
+  }
 
   if (!rapidKey && !directKey && !customUrl) {
     throw new Error(
